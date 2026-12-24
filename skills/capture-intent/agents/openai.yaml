@@ -1,0 +1,4 @@
+interface:
+  display_name: "Capture Intent"
+  short_description: "설계 전에 작업 의도를 짧은 인터뷰로 정리해 intent.md로 남깁니다"
+  default_prompt: "Use $capture-intent to interview me briefly about this work and record what I want, why, and under which constraints as an intent.md file before writing a spec or plan."
