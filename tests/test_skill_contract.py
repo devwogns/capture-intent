@@ -206,6 +206,151 @@ def test_confirmation_points_list_saving_and_finishing() -> None:
     assert "| 7단계 마무리 |" in SKILL
 
 
+def test_reports_name_items_instead_of_counting() -> None:
+    # Given / When / Then: no tallies remain, and the eight steps keep their order.
+    assert re.findall(r"[0-9NMK]\s?(?:영역|건)\b", SKILL) == []
+    titles = re.findall(r"^### (\d)단계 — ", SKILL, re.MULTILINE)
+    assert titles == [str(number) for number in range(1, 9)]
+    assert_in_order(step(8), "**한 번만** 보고한다", "1. **한 일**", "2. **남은 것**", "3. **다음 단계**")
+
+
+def test_example_report_follows_step8() -> None:
+    # Given: the last action line of the example.
+    report = re.search(r"^10\. 보고: .+$", SKILL, re.MULTILINE)
+
+    # When / Then: it names what is left, and README describes the same report.
+    assert report is not None
+    assert "남은 것" in report.group(0)
+    assert "미확인 사항·다음 단계 보고" not in README
+
+
+def test_constraints_cover_what_was_said_or_touched() -> None:
+    # Given / When / Then: the draft step decides each area in one fixed order.
+    assert "묻지 않은 영역은 미확인이다" not in SKILL
+    assert_in_order(
+        step(5),
+        "1. 사용자가 말했거나 준 자료에 있는 제약",
+        "2. 물어서 없다고 한 영역",
+        "3. 모른다고 했거나 답을 못 받은 영역, 그리고 작업이 닿는데 확인하지 못한 영역",
+        "4. 그 밖의 영역 → 적지 않는다",
+        "`- 논의된 제약 없음`",
+    )
+
+
+def test_rules_from_the_exception_table_live_in_the_steps() -> None:
+    # Given / When / Then: the table is gone and the rules only it held moved.
+    for leftover in ("## 예외 상황별 기대 동작", "플레이북 원문", "저장까지만"):
+        assert leftover not in SKILL, leftover
+    assert "1개뿐이면" in step(2)
+    assert "## 플레이북과 다른 점" in README
+
+
+def test_review_result_needs_confirmation_and_matching_file() -> None:
+    # Given / When / Then: acceptance is confirmed, compared, and only then recorded.
+    assert_in_order(
+        step(8),
+        "코드 승인이나 병합만으로는",
+        'diff --quiet <해시> -- "$F"',
+        "커밋·push만 묻는다",
+    )
+    assert "그 검토자가 이미 승인했다고 하면" not in SKILL
+
+
+def test_reviewed_file_check_rejects_anything_but_the_same_file(tmp_path: Path) -> None:
+    # Given: the comparison command from step 8 and an intent committed after an unrelated commit.
+    command = re.search(r"`(git [^`]*diff --quiet <해시>[^`]*)`", step(8))
+    assert command is not None, "comparison command not found"
+    environment = {
+        **{key: value for key, value in os.environ.items() if not key.startswith("GIT_")},
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+    }
+    name = "docs/intent/2026-01-02-a-b-intent.md"
+    intent = tmp_path / name
+
+    def git(*arguments: str) -> str:
+        identity = ("-c", "user.name=t", "-c", "user.email=t@example.com")
+        result = subprocess.run(
+            ("git", *identity, *arguments),
+            cwd=tmp_path,
+            env=environment,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return result.stdout.strip()
+
+    def is_same(commit: str) -> bool:
+        text = command.group(1).replace("$ROOT", tmp_path.as_posix()).replace("$F", name).replace("<해시>", commit)
+        return all(
+            subprocess.run(shlex.split(part), cwd=intent.parent, env=environment, capture_output=True).returncode == 0
+            for part in text.split(" && ")
+        )
+
+    git("init", "--quiet")
+    git("commit", "--quiet", "--allow-empty", "-m", "before")
+    before = git("rev-parse", "HEAD")
+    intent.parent.mkdir(parents=True)
+    intent.write_text("# Intent: x\n", encoding="utf-8")
+
+    # When / Then: a commit without the file never matches, even while it is untracked.
+    assert not is_same(before)
+    git("add", "--", name)
+    git("commit", "--quiet", "-m", "intent")
+    reviewed = git("rev-parse", "HEAD")
+    assert is_same(reviewed)
+    assert not is_same("0" * 40)
+    assert not is_same(git("rev-parse", "HEAD^{tree}"))
+    intent.write_text("# Intent: y\n", encoding="utf-8")
+    assert not is_same(reviewed)
+
+
+def test_review_results_have_an_entry_point() -> None:
+    # Given: the skill description and the judgment table.
+    description = re.search(r"^description: (.+)$", frontmatter(), re.MULTILINE)
+
+    # When / Then: a later session can reach the record from either.
+    assert description is not None
+    assert "검토자가 수락하거나 거절한 결과" in description.group(1)
+    assert "| 검토 결과를 적어 달라는 요청 |" in step(2)
+    assert "다른 검토자의 거절이 `변경 이력`에 있음" in step(2)
+
+
+def test_conflicts_and_bare_yes_are_bounded() -> None:
+    # Given / When / Then: conflicting material is asked about, and a bare yes covers only what was asked.
+    assert "하나를 고르지 말고 진행 중인 질문에 합쳐 묻는다" in step(3)
+    assert '승인만 물었을 때의 "응"은 승인이다.' in step(7)
+
+
+def test_bare_yes_approves_only_when_nothing_else_was_asked() -> None:
+    # Given / When / Then: the answer table and the exception agree.
+    finish = step(7)
+    assert '| 승인만 물었을 때의 "응" | `accepted` | 안 함 | 안 함 |' in finish
+    assert '"응"만으로는 승인하지 않는다' in finish
+
+
+def test_review_record_targets_one_file_and_keeps_existing_state() -> None:
+    # Given / When / Then: a record names its file first and never undoes an earlier acceptance.
+    assert_in_order(
+        step(8),
+        "ROOT 기준 상대경로를 `F`로 다시 둔다",
+        "수락했다고 사용자가 확인했을 때만",
+        "이전 `검토:` 줄은 `변경 이력`으로 옮긴다",
+        "상태를 그대로 둔 채 이유를 알린다",
+        "이미 적혀 있으면 바꾸지 않고 알린다",
+        "앞서 받은 허락은 이어 쓰지 않는다",
+        "현재 브랜치로 push하지 않고",
+    )
+    assert "`accepted`이고 `검토:` 줄이 있으면 spec으로" in step(8)
+    assert "지금 파일이 같을 때만" in README
+
+
+def test_unresolved_conflicts_block_the_draft_shortcut() -> None:
+    # Given / When / Then: conflicting material is asked about even without another open question.
+    assert "해당 항목도 풀리지 않은 자료 충돌도 없으면 질문 없이 초안으로 간다" in step(3)
+    assert "없으면 그것만 묻는다" in step(3)
+
+
 def test_readme_describes_the_fixed_format() -> None:
     # Given / When / Then: README lists the same sections, statuses, and file name.
     assert "·".join(f"`{section}`" for section in SECTIONS) in README

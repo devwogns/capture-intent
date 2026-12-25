@@ -29,7 +29,7 @@ npx skills add https://github.com/devwogns/capture-intent --skill capture-intent
 배포한 버전은 `vX.Y.Z` 태그로 남는다(변경 내용은 `CHANGELOG.md`). 저장소 주소 대신 태그를 가리키는 주소를 넘기면 그 버전을 설치한다. `--global` 등 나머지 옵션은 위와 같다.
 
 ```text
-npx skills add https://github.com/devwogns/capture-intent/tree/v0.1.1 --skill capture-intent --agent codex claude-code --yes
+npx skills add https://github.com/devwogns/capture-intent/tree/v0.1.2 --skill capture-intent --agent codex claude-code --yes
 ```
 
 ### 로컬 원본에서 설치
@@ -62,7 +62,7 @@ Codex에서는 `$capture-intent`, Claude Code에서는 `/capture-intent`로 호�
 | 4~5 | 파일명·작성자 후보를 정하고 초안 작성 |
 | 6 | 초안 전문과 제안별 이유·권장을 보여 주고, 제안 판정과 저장 허용을 받음 |
 | 7 | 저장한 뒤 본인 승인·커밋 범위·push를 한 번에 묻고, 말한 것만 실행 |
-| 8 | 완료 상태·미확인 사항·다음 단계 보고 |
+| 8 | 한 일·남은 것·다음 단계를 한 번 보고 |
 
 진행 중인 장애의 즉시 복구, 이미 intent가 있고 spec·plan을 쓰는 요청에는 사용하지 않는다.
 
@@ -70,7 +70,16 @@ Codex에서는 `$capture-intent`, Claude Code에서는 `/capture-intent`로 호�
 
 저장 경로는 사용자가 지정한 곳, 저장소의 기존 intent가 있는 방식, 이번 작업의 작업 폴더, 기본 경로 `docs/intent/` 순으로 정한다. 파일명은 `YYYY-MM-DD-<slug>-intent.md`이고, slug는 `order-logback-env`처럼 소문자 ASCII kebab-case 2~4단어다.
 
-문서는 `문제`·`기대 결과`·`범위`·`영향 범위`·`제약조건`·`열린 질문`·`참조` 7개 소제목으로 구성하고, 기존 문서를 갱신할 때만 `변경 이력`을 더한다. 상태는 `draft`로 시작한다. 작성자가 본인 승인을 선택하면 `accepted`로 바꾸고 `검토:` 줄에 작성자 자기 승인임을 남긴다. 다른 검토자가 있으면 그 검토자가 검토한 커밋 해시를 적고 바꾼다. 확인되지 않은 값은 `미확인`, 에이전트가 만든 문장은 `제안:`으로 표시한다. 전체 규칙은 [SKILL.md](skills/capture-intent/SKILL.md)에 있다.
+문서는 `문제`·`기대 결과`·`범위`·`영향 범위`·`제약조건`·`열린 질문`·`참조` 7개 소제목으로 구성하고, 기존 문서를 갱신할 때만 `변경 이력`을 더한다. 상태는 `draft`로 시작한다. 작성자가 본인 승인을 선택하면 `accepted`로 바꾸고 `검토:` 줄에 작성자 자기 승인임을 남긴다. 다른 검토자가 있으면 그 검토자의 수락을 확인하고 검토한 커밋의 파일과 지금 파일이 같을 때만 커밋 해시와 함께 옮겨 적는다. 확인되지 않은 값은 `미확인`, 에이전트가 만든 문장은 `제안:`으로 표시한다. 전체 규칙은 [SKILL.md](skills/capture-intent/SKILL.md)에 있다.
+
+## 플레이북과 다른 점
+
+[AI-Native SDLC 플레이북](https://academy.claude.com/ko/courses/ai-native-sdlc-playbook/capture-intent)에서는 발안자가 자기 말로 설명하고, Claude가 질문해 `intent.md`를 쓰고, 발안자가 고친 뒤 공유 저장소에 커밋하면 제품 책임자가 검토한다. 수락과 거절은 병합되거나 닫힌 리뷰로 남는다. 아래는 이 스킬이 더한 운영 규칙이다.
+
+- 소제목 `범위`·`참조`, 파일명 규칙, 저장 경로 결정 순서, `제안:` 표기
+- 상태값 `draft`·`accepted`와 `검토:` 줄. 리뷰 결과를 파일에서도 알 수 있게 옮겨 적은 것이다
+- 다른 검토자나 요청자가 정해져 있지 않을 때의 작성자 본인 승인
+- 저장 뒤의 커밋 범위와 push 선택
 
 ## 저장소 구성
 
