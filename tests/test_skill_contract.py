@@ -7,7 +7,9 @@ import subprocess
 from pathlib import Path
 from typing import Final
 
-from skill_files import README, SKILL, SKILL_DIR, frontmatter
+import pytest
+
+from skill_files import README, SKILL, SKILL_DIR, find_bash, frontmatter, shell_environment
 
 AGENT_CONFIG: Final = (SKILL_DIR / "agents" / "openai.yaml").read_text(encoding="utf-8")
 SECTIONS: Final = ["문제", "기대 결과", "범위", "영향 범위", "제약조건", "열린 질문", "참조"]
@@ -122,6 +124,22 @@ def test_path_follows_repository_before_default() -> None:
     )
     assert 'ls "$ROOT/docs/intent/"' not in SKILL
     assert "기본 경로는 `docs/intent/`다" not in SKILL
+
+
+def test_description_lists_path_sources_in_step2_order() -> None:
+    # Given: the description, which is all an agent reads before the skill body loads.
+    description = re.search(r"^description: (.+)$", frontmatter(), re.MULTILINE)
+
+    # When / Then: it names the same four sources in the same order as step 2.
+    assert description is not None
+    assert_in_order(
+        description.group(1),
+        "사용자가 지정한 곳",
+        "저장소의 기존 intent 방식",
+        "이번 작업의 작업 폴더",
+        "기본 `docs/intent/`",
+    )
+    assert "없으면 `docs/intent/`" not in description.group(1)
 
 
 def test_scope_changing_questions_precede_the_draft() -> None:
@@ -349,6 +367,177 @@ def test_unresolved_conflicts_block_the_draft_shortcut() -> None:
     # Given / When / Then: conflicting material is asked about even without another open question.
     assert "해당 항목도 풀리지 않은 자료 충돌도 없으면 질문 없이 초안으로 간다" in step(3)
     assert "없으면 그것만 묻는다" in step(3)
+
+
+def test_save_checks_target_before_writing_and_limits_git_to_repository() -> None:
+    # Given / When / Then: the target is checked before the write, and git runs only inside the repository.
+    assert "처음 정한 경로" in step(2)
+    assert_in_order(step(7), "신규 파일과 같은 경로", "파일 쓰기", "저장 실패")
+    assert "ROOT 밖의 파일에는 git 검사를 하지 않는다" in step(7)
+    assert 'mkdir -p "$ROOT/$(dirname "$F")"' not in step(7)
+    assert "확인받은 표기를 그대로 둔다" in step(7)
+    assert "갱신 모드에서 고치는 문서는 이미 있는 것이 당연하므로 이 규칙의 대상이 아니다" in step(7)
+    assert "이 확인을 하지 않는다" not in step(7)
+    assert "저장소 안의 파일이면 위 `check-ignore`·`status` 검사를 다시 한다" in step(7)
+
+
+def test_save_block_leaves_an_existing_file_untouched(tmp_path: Path) -> None:
+    # Given: the save block from step 7, with the write replaced by a visible command.
+    bash = find_bash()
+    if bash is None:
+        pytest.skip("bash not available; the save block cannot be executed")
+    block = re.search(r"^```bash\n(T=.*?)^```$", step(7), re.DOTALL | re.MULTILINE)
+    assert block is not None, "save block not found"
+    # The folder is made first: a missing folder in a path with `..` would hide an existing file from the check.
+    assert_in_order(block.group(1), 'mkdir -p "$(dirname "$T")"', '[ -e "$T" ] || [ -L "$T" ]', "<파일 쓰기>")
+    script = block.group(1).replace('T="<쓰기 대상의 절대경로>"', 'T="$1"').replace("<파일 쓰기>", 'echo new > "$T"')
+    assert 'T="$1"' in script and 'echo new > "$T"' in script, script
+    existing = tmp_path / "docs" / "intent" / "2026-01-02-a-b-intent.md"
+    existing.parent.mkdir(parents=True)
+    existing.write_text("old\n", encoding="utf-8")
+    fresh = tmp_path / "새 폴더" / "2026-01-02-c-d-intent.md"
+    detour = f"{tmp_path.as_posix()}/docs/new/../intent/{existing.name}"
+
+    def save(target: Path | str) -> str:
+        result = subprocess.run(
+            [bash, "--noprofile", "--norc", "-c", script + '\necho "SAVED=$SAVED"', "save", Path(target).as_posix() if isinstance(target, Path) else target],
+            env=shell_environment(bash),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        return result.stdout
+
+    # When / Then: an existing file keeps its bytes, and a missing one is written into a new folder.
+    assert "SAVED=exists" in save(existing)
+    assert "SAVED=exists" in save(detour)
+    assert existing.read_text(encoding="utf-8") == "old\n"
+    assert "SAVED=0" in save(fresh)
+    assert fresh.read_text(encoding="utf-8").strip() == "new"
+
+
+def test_chosen_folder_is_listed_and_review_record_stays_inside_the_repository() -> None:
+    # Given / When / Then: ignored intents in the chosen folder are found, and a file outside gets no git step.
+    assert "직접 나열해" in step(2)
+    assert "절대경로는 그대로" in step(2)
+    assert "위 검색 결과와 정한 폴더에서 찾은 문서 전체에서" in step(2)
+    assert "저장할 폴더의 실제 위치가 ROOT 밖이면 만들기 전에 한 번 되묻는다" in step(7)
+    assert "대상이 심볼릭 링크면 수락을 적지 않는다" in step(8)
+    assert_in_order(
+        step(8),
+        "대상이 저장소 안이면",
+        "ROOT 기준 상대경로를 `F`로 다시 둔다",
+        "수락은 검토한 버전을 확인할 수 없으므로 적지 않고",
+        "거절은 적되 커밋·push는 묻지 않는다",
+        "저장소 안의 문서는 적은 뒤 7단계의 커밋·push만 묻는다",
+    )
+
+
+def test_example_claims_have_sources_in_the_user_turns() -> None:
+    # Given: the example dialogue and its result file.
+    example = SKILL.split("## 예시\n", 1)[1]
+    _, document = intent_documents()
+    turns = dict(re.findall(r'^([468])\. (?:답|교정): "([^"]+)"', example, re.MULTILINE))
+    rounds = dict(re.findall(r"^([35])\. 질문 \d라운드: (.+)$", example, re.MULTILINE))
+    incident = re.search(r"^(\d{4}-\d{2}-\d{2}) 운영에 DEBUG", document, re.MULTILINE)
+
+    # When / Then: the date, the expected result, and the affected people all come from a user turn.
+    assert incident is not None and incident.group(1) in turns["8"]
+    for number, phrase in (("4", "환경만 지정하면"), ("6", "주문 서비스 운영·배포 담당")):
+        assert phrase in turns[number] and phrase in document, phrase
+    assert "파일을 손으로 고칠 필요" in turns["4"]
+    assert "그 설정도 같은 파일에" in turns["4"]
+    assert "같은 문제인지" in turns["6"] and "같은 문제인지" in document
+    assert "같은 구조인지" not in example
+    assert "(담당: 미정)" not in document
+
+    # And: the questions that draw those answers are asked, two to four at a time.
+    assert "끝났을 때 배포가 어떻게 되길 바라는지" in rounds["3"]
+    assert "영향받는 담당자" in rounds["5"]
+    for questions in rounds.values():
+        assert 2 <= len(questions.split(" / ")) <= 4, questions
+
+    # And: the closing line names where each of them came from.
+    assert "사고 날짜는 교정8" in example
+    assert "기대 결과 2줄 ← 답4" in example
+    assert "영향 범위 ← 답6" in example
+
+
+def test_example_is_introduced_as_one_flow() -> None:
+    # Given: the lines that introduce the single worked example.
+    opening = SKILL.split("## 예시\n", 1)[1].split("**입력**", 1)[0]
+
+    # When / Then: it is marked as one flow, and the rules above decide everything else.
+    assert "한 가지 흐름을 보여 주는 예시다" in opening
+    assert "이 예시가 아니라 실제 대화와 위 규칙을 따른다" in opening
+    assert "결과 파일의 모든 확정 문장은 아래 동작의 입력·답변·교정 중 하나에서 나온다" in opening
+
+
+def test_shared_instructions_name_the_agent_not_a_product() -> None:
+    # Given / When / Then: only the product name "Claude Code" remains in the skill body.
+    assert re.findall(r"Claude(?! Code)", SKILL) == []
+
+
+def test_step7_explains_an_approval_given_at_step6() -> None:
+    # Given / When / Then: "승인" at step 6 only saves, and step 7 says so before its question.
+    assert_in_order(
+        step(7),
+        '6단계에서 "승인"이라고 답했으면 질문 앞에 "앞의 답은 저장 허용으로 처리했습니다"',
+        "저장했습니다: `<경로>`",
+    )
+
+
+def test_stated_wording_fix_is_saved_without_another_confirmation() -> None:
+    # Given: the closing lines of step 6, which cover update mode, and the README usage note.
+    closing = step(6).rsplit("| 보류 |", 1)[1]
+
+    # When / Then: changed parts are confirmed, except a wording fix the user spelled out.
+    assert_in_order(
+        closing,
+        "갱신 모드에서는 바뀐 부분만 보여주고 같은 방식으로 확인받는다.",
+        "다만 사용자가 바꿀 내용을 직접 말한 오타·표현 수정은 확인 없이 반영해 저장하고, 바뀐 줄을 저장 보고에 보여 준다.",
+        "목표·범위·제약이 달라지는 수정은 내용을 말했어도 확인받는다.",
+    )
+
+    # And: README tells the reader which update requests are saved right away.
+    assert "오타나 표현만 고치는 요청은 확인 없이 저장하고 바뀐 줄을 보여 준다" in README
+    assert "범위처럼 뜻이 달라지는 수정은 바뀐 부분을 보여 주고 확인받는다" in README
+
+
+def test_quick_start_explains_save_and_finish_separately() -> None:
+    # Given: the part of README a first-time reader sees before the install section.
+    assert_in_order(README, "## 빠른 시작", "## 설치")
+    intro = README.split("## 설치", 1)[0]
+
+    # When / Then: it shows both calls, a save, a plain finish, and what short answers do.
+    for token in (
+        "$capture-intent",
+        "/capture-intent",
+        "저장해",
+        "아무것도 하지 마",
+        "draft",
+        "승인",
+        "응",
+        "intent만 커밋",
+        "skills/capture-intent/SKILL.md#예시",
+    ):
+        assert token in intro, token
+
+    # And: each short answer is paired with what it does, as steps 6 and 7 define it.
+    for row in (
+        '| 초안 교정 | "저장해" 또는 "승인" | 파일을 저장한다. 새 문서는 `draft`이고',
+        "| 초안 교정 | 제안 판정만 답함 | 판정을 반영해 저장한다 |",
+        '| 저장 뒤 승인·커밋·push를 함께 물음 | "응" | intent만 커밋한다. 상태는 그대로이고 push하지 않는다 |',
+        '| 저장 뒤 본인 승인만 물음 | "응" | `accepted`로 바꾼다. 다른 확인이 함께 있으면 "응"만으로는 승인하지 않는다 |',
+        '| 저장 뒤 | "아무것도 하지 마" | 승인·커밋·push 없이 끝낸다 |',
+    ):
+        assert row in intro, row
+
+
+def test_readme_tells_how_to_update_and_remove() -> None:
+    # Given / When / Then: the commands that were run against the CLI in a scratch project.
+    for command in ("npx skills check", "npx skills update capture-intent", "npx skills remove capture-intent"):
+        assert command in README, command
 
 
 def test_readme_describes_the_fixed_format() -> None:

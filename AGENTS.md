@@ -25,7 +25,7 @@ npx skills add . --list
 
 ## 테스트 지침
 
-pytest를 사용하고 테스트 이름은 `test_<behavior>` 형식으로 작성한다. `tests/test_distribution.py`는 배포 파일 목록·버전·설치 주소를, `tests/test_skill_contract.py`는 스킬이 고정한 문서 형식과 확인 지점을 검사한다. 테스트는 지시문의 일관성만 확인하며, 트리거 정확도나 질문 횟수 같은 실제 에이전트 동작은 검증하지 않는다. 배포 구성을 바꾸면 임시 Git 저장소에 설치해 배포 파일만 들어가는지 확인한다.
+pytest를 사용하고 테스트 이름은 `test_<behavior>` 형식으로 작성한다. `tests/test_distribution.py`는 배포 파일 목록·버전·설치 주소를, `tests/test_skill_contract.py`는 스킬이 고정한 문서 형식과 확인 지점을, `tests/test_root_resolution.py`는 기준 위치를 정하는 명령을 Bash로 실행한 결과를 검사한다(Bash가 없으면 건너뛴다). 테스트는 지시문의 일관성만 확인하며, 트리거 정확도나 질문 횟수 같은 실제 에이전트 동작은 검증하지 않는다. 배포 구성을 바꾸면 임시 Git 저장소에 설치해 배포 파일만 들어가는지 확인한다.
 
 ## 커밋과 풀 리퀘스트 지침
 
