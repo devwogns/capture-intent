@@ -51,4 +51,4 @@ def test_skill_version_matches_latest_changelog_release() -> None:
 def test_readme_installs_from_repository_address() -> None:
     # Given / When / Then: install commands name the real repository and a version tag.
     assert f"npx skills add {REPOSITORY} --skill capture-intent" in README
-    assert f"npx skills add {REPOSITORY}/tree/v" in README
+    assert f"npx skills add {REPOSITORY}/tree/v{skill_version()} " in README
